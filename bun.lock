@@ -33,6 +33,17 @@
         "typescript": "^5.9.3",
       },
     },
+    "services/mcp": {
+      "name": "@seguridad-social/mcp",
+      "version": "0.1.0",
+      "dependencies": {
+        "@seguridad-social/nucleo": "workspace:*",
+        "hono": "^4.10.0",
+      },
+      "devDependencies": {
+        "typescript": "^5.9.3",
+      },
+    },
   },
   "packages": {
     "@fast-csv/format": ["@fast-csv/format@4.3.5", "", { "dependencies": { "@types/node": "^14.0.1", "lodash.escaperegexp": "^4.1.2", "lodash.isboolean": "^3.0.3", "lodash.isequal": "^4.5.0", "lodash.isfunction": "^3.0.9", "lodash.isnil": "^4.0.0" } }, "sha512-8iRn6QF3I8Ak78lNAa+Gdl5MJJBM5vRHivFtMRUWINdevNo00K7OXxS2PshawLKTejVwieIlPmK5YlLu6w4u8A=="],
@@ -70,6 +81,8 @@
     "@neon-rs/load": ["@neon-rs/load@0.0.4", "", {}, "sha512-kTPhdZyTQxB+2wpiRcFWrDcejc4JI6tkPuS7UZCG4l6Zvc5kU/gGQ/ozvHTh1XR5tS+UlfAfGuPajjzQjCiHCw=="],
 
     "@seguridad-social/api": ["@seguridad-social/api@workspace:services/api"],
+
+    "@seguridad-social/mcp": ["@seguridad-social/mcp@workspace:services/mcp"],
 
     "@seguridad-social/nucleo": ["@seguridad-social/nucleo@workspace:packages/nucleo"],
 

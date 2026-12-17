@@ -1,0 +1,18 @@
+{
+  "name": "@seguridad-social/mcp",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "bun run main.ts serve",
+    "typecheck": "tsc --noEmit",
+    "test": "bun test"
+  },
+  "dependencies": {
+    "@seguridad-social/nucleo": "workspace:*",
+    "hono": "^4.10.0"
+  },
+  "devDependencies": {
+    "typescript": "^5.9.3"
+  }
+}
