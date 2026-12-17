@@ -44,6 +44,27 @@
         "typescript": "^5.9.3",
       },
     },
+    "services/panel": {
+      "name": "@seguridad-social/panel",
+      "version": "0.1.0",
+      "dependencies": {
+        "@libsql/client": "^0.15.0",
+        "@seguridad-social/nucleo": "workspace:*",
+        "bcryptjs": "^3.0.2",
+        "jose": "^6.1.0",
+      },
+      "devDependencies": {
+        "@sveltejs/adapter-vercel": "^5.6.0",
+        "@sveltejs/kit": "^2.20.0",
+        "@sveltejs/vite-plugin-svelte": "^6.0.0",
+        "@tailwindcss/vite": "^4.1.0",
+        "svelte": "^5.30.0",
+        "svelte-check": "^4.1.0",
+        "tailwindcss": "^4.1.0",
+        "typescript": "^5.9.3",
+        "vite": "^7.0.0",
+      },
+    },
     "services/web": {
       "name": "@seguridad-social/web",
       "version": "0.1.0",
@@ -234,6 +255,8 @@
     "@seguridad-social/mcp": ["@seguridad-social/mcp@workspace:services/mcp"],
 
     "@seguridad-social/nucleo": ["@seguridad-social/nucleo@workspace:packages/nucleo"],
+
+    "@seguridad-social/panel": ["@seguridad-social/panel@workspace:services/panel"],
 
     "@seguridad-social/web": ["@seguridad-social/web@workspace:services/web"],
 
