@@ -1,0 +1,14 @@
+node_modules/
+dist/
+build/
+.vercel/
+.svelte-kit/
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+.env
+.env.*
+!.env.example
+.DS_Store
+*.log

@@ -1,0 +1,16 @@
+{
+  "name": "seguridad-social-microservicios",
+  "private": true,
+  "workspaces": [
+    "packages/*",
+    "services/*"
+  ],
+  "scripts": {
+    "test": "bun test",
+    "typecheck": "tsc --build"
+  },
+  "devDependencies": {
+    "@types/bun": "latest",
+    "typescript": "^5.9.3"
+  }
+}
