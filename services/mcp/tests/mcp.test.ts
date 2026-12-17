@@ -186,7 +186,7 @@ describe("servidor mcp", () => {
     const { isError, datos } = await tool(app, "estado_sistema");
     expect(isError).toBe(false);
     const estado = datos as Record<string, unknown>;
-    expect(estado["motor_bd"]).toBe("bun-sqlite");
+    expect(estado["motor_bd"]).toBe("libsql");
     expect(estado["ping_bd"]).toBe(true);
     expect(String(estado["nota"])).toContain("serverless");
   });

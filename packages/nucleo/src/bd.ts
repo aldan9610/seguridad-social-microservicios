@@ -1,6 +1,6 @@
-// bd.ts — acceso a bases de datos SQLite/libSQL con una única interfaz:
-// bun:sqlite para desarrollo local (sin dependencias nativas) y el cliente
-// @libsql/client para Turso en producción (el «dialecto único» del puerto).
+// bd.ts — acceso a bases de datos SQLite/libSQL con una única interfaz y un
+// único cliente (@libsql/client): `file:` para desarrollo local (incluido
+// Bun) y Turso (libsql://) en producción. El «dialecto único» del puerto.
 
 import { columnaBD, type Field, type Model, Registro } from "./tipos.js";
 
@@ -12,10 +12,10 @@ export interface ResultadoSQL {
   ultimoId?: number;
 }
 
-/** Interfaz común de base de datos (SQLite local o Turso remota). */
+/** Interfaz común de base de datos (archivo local o Turso remota). */
 export interface BD {
   readonly url: string;
-  readonly motor: "bun-sqlite" | "libsql";
+  readonly motor: "libsql";
   ejecutar(sql: string, params?: unknown[]): Promise<ResultadoSQL>;
   /** Ejecuta varias sentencias DDL en secuencia. */
   ejecutarDDL(sentencias: string[]): Promise<void>;
@@ -29,52 +29,15 @@ export interface ConfigBD {
   authToken?: string;
 }
 
-// ── Adaptador bun:sqlite (desarrollo local) ─────────────────────────────────
-
-interface BunDB {
-  run(sql: string, ...params: unknown[]): { changes: number; lastInsertRowid: number | bigint };
-  query(sql: string): { all(...params: unknown[]): Rec[] };
-  exec(sql: string): void;
-  close(): void;
-}
-
-async function abrirBunSQLite(ruta: string): Promise<BD> {
-  // Import dinámico: el paquete nucleo también se usa desde Node
-  // (SvelteKit en Vercel), donde bun:sqlite no existe.
-  const mod = (await import("bun:sqlite")) as unknown as { Database: new (path: string) => BunDB };
-  const db = new mod.Database(ruta);
-  db.exec("PRAGMA journal_mode = WAL");
-  db.exec("PRAGMA busy_timeout = 5000");
-  return {
-    url: ruta,
-    motor: "bun-sqlite",
-    async ejecutar(sql, params = []) {
-      const lower = sql.trim().toUpperCase();
-      if (lower.startsWith("SELECT")) {
-        const filas = db.query(sql).all(...params);
-        return { filas, cambios: 0 };
-      }
-      const res = db.run(sql, ...params);
-      return {
-        filas: [],
-        cambios: res.changes,
-        ultimoId: res.lastInsertRowid != null ? Number(res.lastInsertRowid) : undefined,
-      };
-    },
-    async ejecutarDDL(sentencias) {
-      for (const s of sentencias) db.exec(s);
-    },
-    async cerrar() {
-      db.close();
-    },
-  };
-}
-
-// ── Adaptador @libsql/client (Turso en producción, Node sin Bun) ────────────
-
 async function abrirLibSQL(url: string, authToken?: string): Promise<BD> {
   const { createClient } = await import("@libsql/client");
   const cliente = createClient({ url, authToken });
+  const esArchivo = url.startsWith("file:") && !url.includes(":memory:");
+  if (esArchivo) {
+    // concurrencia y escritura inmediata en archivos locales
+    await cliente.execute("PRAGMA journal_mode = WAL").catch(() => undefined);
+    await cliente.execute("PRAGMA busy_timeout = 5000").catch(() => undefined);
+  }
   return {
     url,
     motor: "libsql",
@@ -100,15 +63,14 @@ async function abrirLibSQL(url: string, authToken?: string): Promise<BD> {
   };
 }
 
-/** Abre la base de datos según la URL: archivo local (bun:sqlite si hay Bun,
- * libSQL embebido si no) o Turso remota (libsql:// / https:// / wss://). */
+/** Abre la base de datos según la URL: archivo local (file:) o Turso remota
+ * (libsql:// / https:// / wss://). El mismo cliente para ambos casos. */
 export async function abrirBD(cfg: ConfigBD): Promise<BD> {
   const url = cfg.url.trim();
-  const esRemota = /^(libsql|https?|wss?|ws):/i.test(url);
-  if (esRemota) return abrirLibSQL(url, cfg.authToken);
+  if (/^(libsql|https?|wss?|ws):/i.test(url)) return abrirLibSQL(url, cfg.authToken);
   const ruta = url.replace(/^file:/, "");
-  if (typeof Bun !== "undefined") return abrirBunSQLite(ruta === ":memory:" ? ":memory:" : ruta);
-  return abrirLibSQL(`file:${ruta}`, cfg.authToken);
+  const destino = ruta === ":memory:" ? "file::memory:" : `file:${ruta}`;
+  return abrirLibSQL(destino, cfg.authToken);
 }
 
 // ── DDL desde los metadatos (port de database/dialect.go + migrate.go) ──────
@@ -135,12 +97,6 @@ function q(ident: string): string {
   if (/[`"()]/.test(ident)) return ident;
   return "`" + ident + "`";
 }
-
-const ACCIONES_DDL: Record<string, string> = {
-  CASCADE: "ON DELETE CASCADE",
-  SET_NULL: "ON DELETE SET NULL",
-  PROTECT: "ON DELETE RESTRICT",
-};
 
 /** Genera el DDL idempotente (CREATE TABLE/INDEX IF NOT EXISTS) del registro.
  * Igual que en el monolito Go, la integridad referencial la resuelve la capa

@@ -40,7 +40,7 @@ describe("api", () => {
     const { app } = await montar();
     const salud = await app.request("/api/v1/health");
     expect(salud.status).toBe(200);
-    expect(((await salud.json()) as { motor_bd: string }).motor_bd).toBe("bun-sqlite");
+    expect(((await salud.json()) as { motor_bd: string }).motor_bd).toBe("libsql");
 
     const mala = await app.request("/api/v1/auth/login", {
       method: "POST",
