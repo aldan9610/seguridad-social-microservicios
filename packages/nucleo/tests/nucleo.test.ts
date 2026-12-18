@@ -3,19 +3,16 @@
 
 import { describe, expect, test } from "bun:test";
 import {
-  abrirBD, migrar, registro, Servicio, sembrar, GestorAuth,
+  abrirNucleo, registro, Servicio, sembrar, GestorAuth,
   ERR_CREDENCIALES, NOMBRES_CP, slugify, clasificarTipo, clasificarSituacion,
 } from "../src/index.js";
 
 const opcSys = { sinAuditoria: true };
 
 async function montar() {
-  const bd = await abrirBD({ url: ":memory:" });
-  const reg = registro();
-  await migrar(bd, reg);
-  const svc = new Servicio(bd, reg);
-  await sembrar(svc, { adminUsuario: "admin", adminClave: "admin123" });
-  return { bd, reg, svc };
+  const n = await abrirNucleo({ url: ":memory:", migrar: true });
+  await sembrar(n.svc, { adminUsuario: "admin", adminClave: "admin123" });
+  return { bd: n.bd, reg: n.reg, svc: n.svc, orm: n.orm };
 }
 
 describe("esquema y semillas", () => {

@@ -1,9 +1,9 @@
-// arranque.ts — fábrica del servicio mcp: abre la BD, prepara el servicio y
-// monta la app MCP con su token de agente.
+// arranque.ts — fábrica del servicio mcp: abre el nucleo sobre MikroORM,
+// prepara el servicio y monta la app MCP con su token de agente.
 
 import {
-  abrirBD, registro, sembrar, Servicio,
-  type BD, type ConfigBD, type Registro,
+  abrirNucleo, sembrar,
+  type BD, type Registro, type Servicio,
 } from "@seguridad-social/nucleo";
 import { nuevaAppMcp, VERSION } from "./app.js";
 import type { DeposMcp } from "./herramientas.js";
@@ -26,14 +26,13 @@ function secretos(env: Env): { mcpToken: string } {
   return { mcpToken: t ?? "dev-mcp-token" };
 }
 
-/** Abre la BD y devuelve registro + servicio (sin tocar el esquema). */
+/** Abre el nucleo (MikroORM + registro + servicio) sin tocar el esquema. */
 export async function abrirDatos(env: Env = process.env): Promise<{
   bd: BD;
   reg: Registro;
   svc: Servicio;
 }> {
   const url = urlBD(env);
-  const cfg: ConfigBD = { url, authToken: env.DATABASE_AUTH_TOKEN };
   if (!/^(libsql|https?|wss?|ws):/i.test(url) && url !== ":memory:") {
     const ruta = url.replace(/^file:/, "");
     const dir = ruta.replace(/\/[^/]*$/, "");
@@ -42,10 +41,8 @@ export async function abrirDatos(env: Env = process.env): Promise<{
       await mkdir(dir, { recursive: true });
     }
   }
-  const bd = await abrirBD(cfg);
-  const reg = registro();
-  const svc = new Servicio(bd, reg);
-  return { bd, reg, svc };
+  const n = await abrirNucleo({ url, authToken: env.DATABASE_AUTH_TOKEN });
+  return { bd: n.bd, reg: n.reg, svc: n.svc };
 }
 
 /** Prepara todo el servicio y devuelve la app lista para Bun.serve. */
@@ -55,11 +52,16 @@ export async function prepararMcp(opciones: OpcionesArranque = {}): Promise<{
   bd: BD;
 }> {
   const env: Env = process.env;
-  const { bd, reg, svc } = await abrirDatos(env);
-  if (opciones.migrarAlArrancar) await migrarDirecto(bd, reg);
+  let { bd, reg, svc } = await abrirDatos(env);
+  if (opciones.migrarAlArrancar) {
+    // reabre con migración del SchemaGenerator del ORM
+    const n = await abrirNucleo({ url: urlBD(env), authToken: env.DATABASE_AUTH_TOKEN, migrar: true });
+    bd = n.bd;
+    reg = n.reg;
+    svc = n.svc;
+  }
   if (opciones.sembrarAlArrancar) {
-    const { sembrar: sembrarDatos } = await import("@seguridad-social/nucleo");
-    await sembrarDatos(svc, {
+    await sembrar(svc, {
       adminUsuario: env.ADMIN_USUARIO ?? "admin",
       adminClave: env.ADMIN_CLAVE ?? "admin",
     });
@@ -73,9 +75,4 @@ export async function prepararMcp(opciones: OpcionesArranque = {}): Promise<{
     mcpToken: secretos(env).mcpToken,
   };
   return { app: nuevaAppMcp(d), d, bd };
-}
-
-async function migrarDirecto(bd: BD, reg: Registro): Promise<void> {
-  const { migrar } = await import("@seguridad-social/nucleo");
-  await migrar(bd, reg);
 }

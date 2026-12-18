@@ -1,6 +1,7 @@
-// bd.ts — acceso a bases de datos SQLite/libSQL con una única interfaz y un
-// único cliente (@libsql/client): `file:` para desarrollo local (incluido
-// Bun) y Turso (libsql://) en producción. El «dialecto único» del puerto.
+// bd.ts — fachada de base de datos sobre MikroORM/libsql: `file:` para
+// desarrollo local (incluido Bun) y Turso (libsql://) en producción. La
+// interfaz BD se conserva para SQL puntual (health-check, scripts, ping del
+// MCP); el CRUD del repositorio pasa por el EntityManager del ORM.
 
 import { columnaBD, type Field, type Model, Registro } from "./tipos.js";
 
@@ -29,53 +30,7 @@ export interface ConfigBD {
   authToken?: string;
 }
 
-async function abrirLibSQL(url: string, authToken?: string): Promise<BD> {
-  const { createClient } = await import("@libsql/client");
-  const cliente = createClient({ url, authToken });
-  const esArchivo = url.startsWith("file:") && !url.includes(":memory:");
-  if (esArchivo) {
-    // concurrencia y escritura inmediata en archivos locales
-    await cliente.execute("PRAGMA journal_mode = WAL").catch(() => undefined);
-    await cliente.execute("PRAGMA busy_timeout = 5000").catch(() => undefined);
-  }
-  return {
-    url,
-    motor: "libsql",
-    async ejecutar(sql, params = []) {
-      const res = await cliente.execute({ sql, args: params as never[] });
-      const filas = res.rows.map((row) => {
-        const obj: Rec = {};
-        for (const col of res.columns) obj[col] = (row as Rec)[col];
-        return obj;
-      });
-      return {
-        filas,
-        cambios: res.rowsAffected,
-        ultimoId: res.lastInsertRowid != null ? Number(res.lastInsertRowid) : undefined,
-      };
-    },
-    async ejecutarDDL(sentencias) {
-      for (const s of sentencias) await cliente.execute(s);
-    },
-    async cerrar() {
-      cliente.close();
-    },
-  };
-}
-
-/** Abre la base de datos según la URL: archivo local (file:) o Turso remota
- * (libsql:// / https:// / wss://). El mismo cliente para ambos casos. */
-export async function abrirBD(cfg: ConfigBD): Promise<BD> {
-  const url = cfg.url.trim();
-  if (/^(libsql|https?|wss?|ws):/i.test(url)) return abrirLibSQL(url, cfg.authToken);
-  const ruta = url.replace(/^file:/, "");
-  const destino = ruta === ":memory:" ? "file::memory:" : `file:${ruta}`;
-  return abrirLibSQL(destino, cfg.authToken);
-}
-
-// ── DDL desde los metadatos (port de database/dialect.go + migrate.go) ──────
-
-/** Tipo de columna SQLite para un campo. */
+/** Tipos de columna SQLite para el DDL puntual (ALTER/completar columnas). */
 function tipoSQLite(f: Field): string {
   switch (f.type) {
     case "int":
@@ -84,10 +39,6 @@ function tipoSQLite(f: Field): string {
       return "INTEGER";
     case "decimal":
       return "REAL";
-    case "date":
-    case "datetime":
-    case "time":
-      return "TEXT";
     default:
       return "TEXT"; // SQLite no aplica longitudes: son informativas
   }

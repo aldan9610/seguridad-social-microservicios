@@ -1,9 +1,10 @@
-// repo.ts — repositorio genérico CRUD sobre la BD (port de internal/repo:
-// consulta.go, crud.go, convertir.go, fk.go, opts.go, record.go).
-// Todo el SQL se construye desde los metadatos del registro, igual que en el
-// monolito Go: un único motor de consultas para los 23 modelos.
+// repo.ts — repositorio genérico CRUD sobre MikroORM (EntityManager +
+// QueryBuilder tipado). Port de internal/repo del monolito Go: un único
+// motor de consultas para los 23 modelos, ahora con el ORM como capa de
+// persistencia (entidades generadas dinámicamente desde los metadatos).
 
-import type { BD, Rec } from "./bd.js";
+import type { EntityName, SqlEntityManager } from "@mikro-orm/libsql";
+import type { Rec } from "./bd.js";
 import { accionBorrado, type Field, type Model } from "./tipos.js";
 
 // ── Opciones de listado (opts.go) ───────────────────────────────────────────
@@ -37,7 +38,7 @@ export function offset(o: ListOpts): number {
   return p <= 1 ? 0 : (p - 1) * limite(o);
 }
 
-// ── Conversión entrada ⇄ SQL (convertir.go) ─────────────────────────────────
+// ── Conversión entrada ⇄ entidades (convertir.go) ──────────────────────────
 
 type ParseRes = { valor: any; error: string | null };
 
@@ -170,14 +171,22 @@ function normalizeTyped(f: Field, d: Date): ParseRes {
   return { valor: null, error: `tipo inválido para "${f.label}"` };
 }
 
-/** Convierte el valor interno al valor que se pasa al driver. */
-function toSQL(f: Field, v: any): unknown {
-  if (v === null || v === undefined) return null;
-  if (f.type === "bool") return v ? 1 : 0;
-  if (f.type === "fk" || f.type === "int") return typeof v === "bigint" ? Number(v) : v;
-  if (v instanceof Date) return f.type === "datetime" ? v.toISOString() : v;
-  return v;
+/** Columna física de un campo (FK → <name>_id). */
+function columnaNombre(f: Field): string {
+  return f.type === "fk" ? `${f.name}_id` : f.name;
 }
+
+export function idDe(v: unknown): number | null {
+  if (typeof v === "number" && Number.isFinite(v)) return Math.trunc(v);
+  if (typeof v === "bigint") return Number(v);
+  if (typeof v === "string") {
+    const n = Number(v.trim());
+    if (Number.isFinite(n) && v.trim() !== "") return Math.trunc(n);
+  }
+  return null;
+}
+
+// ── Normalización de filas leídas ──────────────────────────────────────────
 
 /** Normaliza el valor leído de la BD al tipo interno (JSON). */
 function fromSQL(f: Field, v: unknown): any {
@@ -206,51 +215,11 @@ function fromSQL(f: Field, v: unknown): any {
   }
 }
 
-// ── Construcción de cláusulas (consulta.go) ─────────────────────────────────
-
-class Builder {
-  sb = "";
-  args: unknown[] = [];
-  add(v: unknown): string {
-    this.args.push(v);
-    return "?";
-  }
-  s(str: string): void {
-    this.sb += str;
-  }
-}
-
-function quote(ident: string): string {
-  if (/[`"()]/.test(ident)) return ident;
-  return "`" + ident + "`";
-}
-
-/** Traduce nombres JSON → columnas reales de BD. */
-function tableCol(m: Model, jsonName: string): string | null {
-  if (jsonName === "id") return "id";
-  const f = m.fields.find((x) => x.name === jsonName);
-  return f ? columnaNombre(f) : null;
-}
-
 const FIELD_ID: Field = {
   name: "id", label: "id", type: "int", required: false, choices: [], list: false,
   search: false, orderable: false, readOnly: false, autoNow: false, index: false,
   unique: false, nullable: false, onDelete: "", writeOnly: false,
 };
-
-function columnaNombre(f: Field): string {
-  return f.type === "fk" ? `${f.name}_id` : f.name;
-}
-
-export function idDe(v: unknown): number | null {
-  if (typeof v === "number" && Number.isFinite(v)) return Math.trunc(v);
-  if (typeof v === "bigint") return Number(v);
-  if (typeof v === "string") {
-    const n = Number(v.trim());
-    if (Number.isFinite(n) && v.trim() !== "") return Math.trunc(n);
-  }
-  return null;
-}
 
 // ── Record: identidad y etiqueta legible (record.go) ────────────────────────
 
@@ -305,113 +274,119 @@ function etiquetaOpcionDe(f: Field, v: string): string {
   return c ? c.label : v;
 }
 
-// ── Repo ────────────────────────────────────────────────────────────────────
+// ── Repo: sobre el EntityManager del ORM ────────────────────────────────────
 
 export class Repo {
   constructor(
-    private bd: BD,
+    private em: SqlEntityManager,
     private reg: { get(key: string): Model },
+    /** resuelve clave → nombre de entidad MikroORM */
+    private nombres: (key: string) => EntityName<object>,
   ) {}
 
-  /** WHERE a partir de búsqueda y filtros. */
-  private whereClause(b: Builder, m: Model, opts: ListOpts): void {
-    const conds: string[] = [];
+  private entidad(m: Model): EntityName<object> {
+    return this.nombres(m.key);
+  }
+
+  /** Traduce nombres JSON → nombres de propiedad (columna FK = nombre JSON). */
+  private campoProp(m: Model, jsonName: string): string | null {
+    if (jsonName === "id") return "id";
+    const f = m.fields.find((x) => x.name === jsonName);
+    return f ? f.name : null;
+  }
+
+  /** WHERE como objeto filtro MikroORM desde búsqueda/filtros/exact. */
+  private where(m: Model, opts: ListOpts): Record<string, any> {
+    const conds: any[] = [];
     if (opts.search && m.searchFields.length > 0) {
-      const parts: string[] = [];
+      const parts: any[] = [];
       for (const sf of m.searchFields) {
-        const col = tableCol(m, sf);
-        if (!col) continue;
-        parts.push(`LOWER(${quote(col)}) LIKE LOWER(${b.add("%" + opts.search + "%")})`);
+        const prop = this.campoProp(m, sf);
+        if (!prop) continue;
+        parts.push({ [prop]: { $like: `%${opts.search}%` } });
       }
-      if (parts.length > 0) conds.push(`(${parts.join(" OR ")})`);
+      if (parts.length > 1) conds.push({ $or: parts });
+      else if (parts.length === 1) conds.push(parts[0]);
     }
     for (const [name, raw] of Object.entries(opts.filters ?? {})) {
       if (raw === "") continue;
-      const col = tableCol(m, name);
-      if (!col) continue;
+      const prop = this.campoProp(m, name);
+      if (!prop) continue;
       const f = m.fields.find((x) => x.name === name);
-      if (f && f.type === "choice") {
-        conds.push(`${quote(col)} = ${b.add(raw)}`);
-        continue;
+      // choice/fk/int: igualdad exacta; texto: LIKE (comportamiento Go)
+      if (f && ["choice", "fk", "int", "bool"].includes(f.type)) {
+        conds.push({ [prop]: raw });
+      } else {
+        conds.push({ [prop]: { $like: `%${raw}%` } });
       }
-      conds.push(`${quote(col)} = ${b.add(raw)}`);
     }
     for (const [name, raw] of Object.entries(opts.exact ?? {})) {
       if (raw === "") continue;
-      const col = tableCol(m, name);
-      if (!col) continue;
-      conds.push(`${quote(col)} = ${b.add(raw)}`);
+      const prop = this.campoProp(m, name);
+      if (!prop) continue;
+      conds.push({ [prop]: raw });
     }
     if (opts.actualizadoDesde) {
-      const col = tableCol(m, "actualizado_en");
-      if (col) conds.push(`${quote(col)} >= ${b.add(opts.actualizadoDesde)}`);
+      const prop = this.campoProp(m, "actualizado_en");
+      if (prop) conds.push({ [prop]: { $gte: opts.actualizadoDesde } });
     }
-    if (conds.length > 0) b.s(" WHERE " + conds.join(" AND "));
+    if (conds.length === 0) return {};
+    if (conds.length === 1) return conds[0] as Record<string, any>;
+    return { $and: conds };
   }
 
-  private orderClause(m: Model, opts: ListOpts): string {
+  /** ORDER BY MikroORM desde las opciones o el orderBy del modelo. */
+  private orderBy(m: Model, opts: ListOpts): Record<string, any>[] {
     const orders = opts.order && opts.order.length > 0 ? opts.order : m.orderBy;
-    const parts: string[] = [];
+    const parts: Record<string, any>[] = [];
     for (const o of orders) {
       const desc = o.startsWith("-");
       const name = desc ? o.slice(1) : o;
-      const col = tableCol(m, name);
-      if (!col) continue;
+      const prop = this.campoProp(m, name);
+      if (!prop) continue;
       const f = m.fields.find((x) => x.name === name);
       if (f && !f.orderable && name !== "id") continue;
-      parts.push(`${quote(col)} ${desc ? "DESC" : "ASC"}`);
+      // los FK ordenan por su columna (prop = nombre JSON = columna _id)
+      parts.push({ [prop]: desc ? "desc" : "asc" });
     }
-    parts.push(`${quote("id")} ASC`);
-    return parts.join(", ");
+    parts.push({ id: "asc" });
+    return parts;
   }
 
-  /** SELECT: excluye campos writeOnly (hash bcrypt) salvo para la autenticación. */
-  private columnasSelect(m: Model, conPrivados: boolean): string {
-    let out = quote("id");
+  /** Campos a seleccionar: id + campos (writeOnly solo con conPrivados). */
+  private seleccion(m: Model, conPrivados: boolean): string[] {
+    const cols: string[] = ["id"];
     for (const f of m.fields) {
       if (f.writeOnly && !conPrivados) continue;
-      out += ", " + quote(columnaNombre(f));
+      cols.push(f.name);
     }
-    return out;
+    return cols;
   }
 
-  private scanRow(cols: string[], vals: unknown[], m: Model): Rec {
-    const rec: Rec = {};
-    for (let i = 0; i < cols.length; i++) {
-      const c = cols[i];
-      const v = vals[i];
-      if (c === "id") {
-        rec["id"] = fromSQL(FIELD_ID, v);
-        continue;
-      }
-      const f = m.fields.find((x) => columnaNombre(x) === c);
-      if (f) rec[f.name] = fromSQL(f, v);
-      else rec[c] = v;
+  /** Normaliza una fila cruda del QB al registro JSON interno. */
+  private escanear(m: Model, fila: Rec, conPrivados: boolean): Rec {
+    const rec: Rec = { id: idDe(fila["id"]) ?? 0 };
+    for (const f of m.fields) {
+      if (f.writeOnly && !conPrivados) continue;
+      if (f.name in fila) rec[f.name] = fromSQL(f, fila[f.name]);
     }
     return rec;
   }
 
-  private async consultar(qs: string, args: unknown[], m: Model): Promise<Rec[]> {
-    const res = await this.bd.ejecutar(qs, args);
-    return res.filas.map((fila) => this.scanRow(Object.keys(fila), Object.values(fila), m));
-  }
-
   /** Lista: página de registros + total de coincidencias. */
   async listar(m: Model, opts: ListOpts): Promise<{ filas: Rec[]; total: number }> {
-    const cb = new Builder();
-    cb.s(`SELECT COUNT(*) AS total FROM ${quote(m.table)}`);
-    this.whereClause(cb, m, opts);
-    const cres = await this.bd.ejecutar(cb.sb, cb.args);
-    const total = Number(cres.filas[0]?.["total"] ?? 0);
-
-    const lb = new Builder();
-    lb.s(`SELECT ${this.columnasSelect(m, opts.conPrivados ?? false)} FROM ${quote(m.table)}`);
-    this.whereClause(lb, m, opts);
-    lb.s(` ORDER BY ${this.orderClause(m, opts)}`);
-    lb.s(` LIMIT ${limite(opts)} OFFSET ${offset(opts)}`);
-    const filas = await this.consultar(lb.sb, lb.args, m);
+    const where = this.where(m, opts);
+    const total = await this.em.count(this.entidad(m), where as never);
+    const qb = this.em.createQueryBuilder(this.entidad(m))
+      .select(this.seleccion(m, opts.conPrivados ?? false) as never)
+      .where(where as never)
+      .orderBy(this.orderBy(m, opts) as never)
+      .limit(limite(opts))
+      .offset(offset(opts));
+    const crudas = (await qb.execute("all")) as Rec[];
+    const filas = (crudas as Rec[]).map((fila) => this.escanear(m, fila, opts.conPrivados ?? false));
     await this.resolverEtiquetasFK(m, filas);
-    return { filas, total };
+    return { filas, total: Number(total) };
   }
 
   async obtener(m: Model, id: number): Promise<Rec | null> {
@@ -423,48 +398,46 @@ export class Repo {
   }
 
   private async getDetalle(m: Model, id: number, conPrivados: boolean): Promise<Rec | null> {
-    const q = `SELECT ${this.columnasSelect(m, conPrivados)} FROM ${quote(m.table)} WHERE ${quote("id")} = ?`;
-    const recs = await this.consultar(q, [id], m);
-    if (recs.length === 0) return null;
-    await this.resolverEtiquetasFK(m, recs);
-    return recs[0];
+    const qb = this.em.createQueryBuilder(this.entidad(m))
+      .select(this.seleccion(m, conPrivados) as never)
+      .where({ id } as never)
+      .limit(1);
+    const crudas = (await qb.execute("all")) as Rec[];
+    if (crudas.length === 0) return null;
+    const rec = this.escanear(m, crudas[0], conPrivados);
+    await this.resolverEtiquetasFK(m, [rec]);
+    return rec;
   }
 
   async contar(m: Model): Promise<number> {
-    const res = await this.bd.ejecutar(`SELECT COUNT(*) AS c FROM ${quote(m.table)}`);
-    return Number(res.filas[0]?.["c"] ?? 0);
+    return Number(await this.em.count(this.entidad(m), {}));
   }
+
   async insertar(m: Model, rec: Rec): Promise<number> {
-    const cols: string[] = [];
-    const args: unknown[] = [];
+    // Datos con claves de propiedad (nombres JSON), tal como el ORM espera
+    const data: Rec = {};
     for (const f of m.fields) {
       if (!(f.name in rec)) continue;
-      cols.push(quote(columnaNombre(f)));
-      args.push(toSQL(f, rec[f.name]));
+      data[f.name] = toSQL(f, rec[f.name]);
     }
-    if (cols.length === 0) throw new Error(`sin campos para insertar en ${m.table}`);
-    const q = `INSERT INTO ${quote(m.table)} (${cols.join(", ")}) VALUES (${cols.map(() => "?").join(", ")})`;
+    if (Object.keys(data).length === 0) throw new Error(`sin campos para insertar en ${m.table}`);
     try {
-      const res = await this.bd.ejecutar(q, args);
-      return res.ultimoId ?? 0;
+      const id = await this.em.insert(this.entidad(m), data as never);
+      return Number(id);
     } catch (e) {
       throw amableDup(e, m);
     }
   }
 
   async actualizar(m: Model, id: number, rec: Rec): Promise<void> {
-    const sets: string[] = [];
-    const args: unknown[] = [];
+    const data: Rec = {};
     for (const f of m.fields) {
       if (!(f.name in rec)) continue;
-      sets.push(`${quote(columnaNombre(f))} = ?`);
-      args.push(toSQL(f, rec[f.name]));
+      data[f.name] = toSQL(f, rec[f.name]);
     }
-    if (sets.length === 0) return;
-    args.push(id);
-    const q = `UPDATE ${quote(m.table)} SET ${sets.join(", ")} WHERE ${quote("id")} = ?`;
+    if (Object.keys(data).length === 0) return;
     try {
-      await this.bd.ejecutar(q, args);
+      await this.em.nativeUpdate(this.entidad(m), { id } as never, data as never);
     } catch (e) {
       throw amableDup(e, m);
     }
@@ -473,7 +446,7 @@ export class Repo {
   async eliminar(m: Model, id: number): Promise<Rec | null> {
     const old = await this.obtener(m, id);
     if (!old) return null;
-    await this.bd.ejecutar(`DELETE FROM ${quote(m.table)} WHERE ${quote("id")} = ?`, [id]);
+    await this.em.nativeDelete(this.entidad(m), { id } as never);
     return old;
   }
 
@@ -495,19 +468,21 @@ export class Repo {
         }
       }
       if (ids.size === 0) continue;
-      const labelCols = target.labelFields
-        .map((lf) => tableCol(target, lf))
-        .filter((c): c is string => c !== null);
-      if (labelCols.length === 0) labelCols.push("id");
-      const lista = [...ids].join(",");
-      const q = `SELECT ${quote("id")}, ${labelCols.map(quote).join(", ")} FROM ${quote(target.table)} WHERE ${quote("id")} IN (${lista})`;
-      const res = await this.bd.ejecutar(q);
+      // etiqueta legible del destino por sus labelFields (una consulta)
+      const props = target.labelFields
+        .map((lf) => this.campoProp(target, lf))
+        .filter((p): p is string => p !== null);
+      if (props.length === 0) props.push("id");
+      const qb = this.em.createQueryBuilder(this.entidad(target))
+        .select(["id", ...props] as never)
+        .where({ id: { $in: [...ids] } } as never);
+      const filas = (await qb.execute("all")) as Rec[];
       const labels = new Map<number, string>();
-      for (const fila of res.filas) {
+      for (const fila of filas) {
         const id = idDe(fila["id"]) ?? 0;
         const parts: string[] = [];
-        for (const lc of labelCols) {
-          const s = displayStr(fila[lc]);
+        for (const p of props) {
+          const s = displayStr(fila[p]);
           if (s !== "") parts.push(s);
         }
         labels.set(id, parts.length > 0 ? parts.join(" · ") : `#${id}`);
@@ -527,4 +502,11 @@ function amableDup(e: unknown, m: Model): Error {
     return new Error(`violación de unicidad en ${m.name}: ya existe un registro con esos datos únicos`);
   }
   return e instanceof Error ? e : new Error(msg);
+}
+
+/** Convierte el valor interno al valor que el ORM persiste. */
+function toSQL(f: Field, v: any): unknown {
+  if (v === null || v === undefined) return null;
+  if (f.type === "bool") return v === true || v === "true" ? 1 : 0;
+  return v;
 }

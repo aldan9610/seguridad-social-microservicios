@@ -1,12 +1,13 @@
-// arranque.ts — fábrica del servicio api: abre la BD (SQLite local o Turso),
-// prepara registro/servicio/auth y monta la app Hono. Las migraciones y las
-// semillas se aplican solo cuando se pide explícitamente (CLI o desarrollo
-// local); en Vercel el esquema se gestiona con `bun run main.ts migrar`.
+// arranque.ts — fábrica del servicio api: abre el nucleo sobre MikroORM
+// (SQLite local o Turso), prepara registro/servicio/auth y monta la app Hono.
+// Las migraciones y las semillas se aplican solo cuando se pide explícitamente
+// (CLI o desarrollo local); en Vercel el esquema se gestiona con
+// `bun run main.ts migrar`.
 
 import { mkdir } from "node:fs/promises";
 import {
-  abrirBD, GestorAuth, migrar, registro, sembrar, Servicio,
-  type BD, type ConfigBD, type Registro,
+  abrirNucleo, GestorAuth, sembrar,
+  type BD, type Registro, type Servicio,
 } from "@seguridad-social/nucleo";
 import { nuevaApp, type Depos } from "./app.js";
 
@@ -34,24 +35,21 @@ function secretos(env: Env): { jwtSecret: string; sessionSecret: string } {
   };
 }
 
-/** Abre la BD y devuelve registro + servicio (sin tocar el esquema). */
+/** Abre el nucleo (MikroORM + registro + servicio) sin tocar el esquema. */
 export async function abrirDatos(env: Env = process.env): Promise<{
   bd: BD;
   reg: Registro;
   svc: Servicio;
 }> {
   const url = urlBD(env);
-  const cfg: ConfigBD = { url, authToken: env.DATABASE_AUTH_TOKEN };
   // crea la carpeta del archivo local (ej. data/api.db)
   if (!/^(libsql|https?|wss?|ws):/i.test(url) && url !== ":memory:") {
     const ruta = url.replace(/^file:/, "");
     const dir = ruta.replace(/\/[^/]*$/, "");
     if (dir && dir !== ruta) await mkdir(dir, { recursive: true });
   }
-  const bd = await abrirBD(cfg);
-  const reg = registro();
-  const svc = new Servicio(bd, reg);
-  return { bd, reg, svc };
+  const n = await abrirNucleo({ url, authToken: env.DATABASE_AUTH_TOKEN });
+  return { bd: n.bd, reg: n.reg, svc: n.svc };
 }
 
 function configSemillas(env: Env) {
@@ -68,8 +66,14 @@ export async function prepararApi(opciones: OpcionesArranque = {}): Promise<{
   bd: BD;
 }> {
   const env: Env = process.env;
-  const { bd, reg, svc } = await abrirDatos(env);
-  if (opciones.migrarAlArrancar) await migrar(bd, reg);
+  let { bd, reg, svc } = await abrirDatos(env);
+  if (opciones.migrarAlArrancar) {
+    // reabre con migración del SchemaGenerator del ORM
+    const n = await abrirNucleo({ url: urlBD(env), authToken: env.DATABASE_AUTH_TOKEN, migrar: true });
+    bd = n.bd;
+    reg = n.reg;
+    svc = n.svc;
+  }
   if (opciones.sembrarAlArrancar) await sembrar(svc, configSemillas(env));
   const sec = secretos(env);
   const auth = new GestorAuth(svc, {

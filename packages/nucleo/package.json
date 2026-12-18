@@ -11,10 +11,14 @@
   },
   "dependencies": {
     "@libsql/client": "^0.15.0",
+    "@mikro-orm/core": "^7.2.15",
+    "@mikro-orm/libsql": "^7.2.15",
     "bcryptjs": "^3.0.2",
     "jose": "^6.1.0"
   },
   "devDependencies": {
+    "@libsql/linux-x64-gnu": "^0.5.29",
+    "libsql": "^0.5.29",
     "typescript": "^5.9.3"
   }
 }

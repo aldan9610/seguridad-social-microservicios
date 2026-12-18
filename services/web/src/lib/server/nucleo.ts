@@ -1,10 +1,11 @@
-// nucleo.ts — singleton del nucleo para la web: BD + servicio + auth.
-// En desarrollo (vite dev) aplica migraciones y semillas automáticamente;
-// en producción el esquema se gestiona con el CLI del servicio api.
+// nucleo.ts — singleton del nucleo para la web: MikroORM + servicio + auth.
+// En desarrollo (vite dev) aplica migraciones (SchemaGenerator, safe) y
+// semillas automáticamente; en producción el esquema se gestiona con el CLI
+// del servicio api.
 
 import { dev } from "$app/environment";
 import {
-  abrirBD, GestorAuth, migrar, registro, sembrar, Servicio,
+  abrirNucleo, GestorAuth, sembrar,
   type BD, type Registro, type Servicio as ServicioNucleo,
 } from "$nucleo";
 
@@ -22,11 +23,10 @@ export async function obtenerNucleo(): Promise<NucleoWeb> {
 	const env = process.env;
 	const url = (env.DATABASE_URL ?? "data/web.db").trim();
 	console.log(`[web/nucleo] abriendo BD: ${url} (dev=${dev})`);
-	const bd = await abrirBD({ url, authToken: env.DATABASE_AUTH_TOKEN });
-	const reg = registro();
-	const svc = new Servicio(bd, reg);
+	const n = await abrirNucleo({ url, authToken: env.DATABASE_AUTH_TOKEN });
+	const { bd, reg, svc } = n;
 	if (dev) {
-		await migrar(bd, reg);
+		await n.orm.schema.update({ safe: true, dropTables: false });
 		await sembrar(svc, {
 			adminUsuario: env.ADMIN_USUARIO ?? "admin",
 			adminClave: env.ADMIN_CLAVE ?? "admin123",

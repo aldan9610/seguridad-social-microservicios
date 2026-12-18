@@ -1,11 +1,11 @@
 // nucleo.ts — singleton del nucleo para el panel (igual que en la web).
-// En desarrollo aplica migraciones y semillas; en producción el esquema se
-// gestiona con el CLI del servicio api.
+// En desarrollo aplica migraciones (SchemaGenerator, safe) y semillas; en
+// producción el esquema se gestiona con el CLI del servicio api.
 
 import { dev } from "$app/environment";
 import {
-  abrirBD, GestorAuth, migrar, registro, sembrar, Servicio,
-  type BD, type Registro,
+  abrirNucleo, GestorAuth, sembrar,
+  type BD, type Registro, type Servicio,
 } from "$nucleo";
 
 export interface NucleoPanel {
@@ -21,11 +21,10 @@ export async function obtenerNucleo(): Promise<NucleoPanel> {
   if (instancia) return instancia;
   const env = process.env;
   const url = (env.DATABASE_URL ?? "data/panel.db").trim();
-  const bd = await abrirBD({ url, authToken: env.DATABASE_AUTH_TOKEN });
-  const reg = registro();
-  const svc = new Servicio(bd, reg);
+  const n = await abrirNucleo({ url, authToken: env.DATABASE_AUTH_TOKEN });
+  const { bd, reg, svc } = n;
   if (dev) {
-    await migrar(bd, reg);
+    await n.orm.schema.update({ safe: true, dropTables: false });
     await sembrar(svc, {
       adminUsuario: env.ADMIN_USUARIO ?? "admin",
       adminClave: env.ADMIN_CLAVE ?? "admin123",

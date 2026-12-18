@@ -8,7 +8,9 @@ Port de TypeScript (estricto) del monolito [seguridad-social-go](https://github.
 packages/nucleo/     ← biblioteca compartida (no se despliega)
                      23 modelos + validación + reglas de negocio (hooks)
                      + matriz de permisos + auditoría LogEntry + auth
-                     (bcrypt + JWT + sesiones HMAC) + semillas + DDL/migraciones
+                     (bcrypt + JWT + sesiones HMAC) + semillas
+                     + persistencia MikroORM (entidades dinámicas,
+                       EntityManager/QueryBuilder, SchemaGenerator)
 services/api/        ← REST para la app Android (Hono): CRUD, Excel, OpenAPI
 services/mcp/        ← servidor MCP para agentes de IA (JSON-RPC streamable)
 services/web/        ← web pública (SvelteKit + Tailwind): dashboard,
@@ -26,7 +28,8 @@ services/panel/      ← panel de administración estilo Django (SvelteKit):
 | Lenguaje | TypeScript `strict` |
 | Runtime | Bun (runtime + paquetes + pruebas); web/panel se construyen con Vite y corren en Node 22 en Vercel |
 | Servidores | Hono (api, mcp) · SvelteKit 2 (web, panel) |
-| BD | SQLite local ↔ Turso (libSQL) en producción, mismo cliente `@libsql/client` |
+| ORM | **MikroORM 7** (driver `@mikro-orm/libsql`): entidades generadas dinámicamente con `EntitySchema` desde los metadatos de los 23 modelos; migraciones con su SchemaGenerator |
+| BD | SQLite local ↔ Turso (libSQL) en producción, mismo driver |
 | Estilos | Tailwind CSS 4 · Mapa: Leaflet · Excel: ExcelJS |
 
 ## Comandos
@@ -62,7 +65,7 @@ Pasos:
 1. `bunx vercel login`.
 2. En cada servicio: `bunx vercel link --project <nombre>` (o crea los 4 proyectos desde el dashboard con **Root Directory** = carpeta del servicio; Vercel detecta el monorepo por el `bun.lock`).
 3. Configura las variables de entorno de cada proyecto (ver `.env.example`): `DATABASE_URL` (Turso), `DATABASE_AUTH_TOKEN`, `JWT_SECRET`, `SESSION_SECRET`; en api además `ADMIN_USUARIO`/`ADMIN_CLAVE` si vas a sembrar desde allí; en mcp `MCPTOKEN`.
-4. Aplica migraciones y semillas contra Turso una sola vez con el CLI del api (comandos de arriba) — **nunca al arranque de las funciones**.
+4. Aplica migraciones y semillas contra Turso una sola vez con el CLI del api (comandos de arriba) — **nunca al arranque de las funciones**. La migración usa el SchemaGenerator de MikroORM (idempotente: BD vacía → `create`, con tablas → `update` seguro sin borrar nada).
 5. `bunx vercel deploy --prod` en cada servicio (o simplemente `git push`: conecta los proyectos al repo de GitHub).
 
 Free tier: 4 proyectos caben sin problema (bundles ~1–4 MB, invocaciones bajas). Turso free: 5 GB, 500 M lecturas/mes.
@@ -100,3 +103,4 @@ Concurrencia optimista: `ETag` derivado de `actualizado_en`; `If-Match` desigual
 - [x] F3 — web (humo e2e verde)
 - [x] F4 — panel (humo e2e verde)
 - [x] F5 — README de deploy + `.env.example`
+- [x] F6 — **MikroORM 7 como ORM real** (`@mikro-orm/libsql`): entidades dinámicas desde los metadatos, Repo sobre `EntityManager`/QueryBuilder, migraciones con SchemaGenerator, fachada `BD` para SQL puntual; 38/38 pruebas, builds web/panel y binarios AOT api/mcp verificados

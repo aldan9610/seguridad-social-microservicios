@@ -3,7 +3,7 @@
 
 import { describe, expect, test } from "bun:test";
 import {
-  abrirBD, migrar, registro, sembrar, Servicio,
+  abrirNucleo, sembrar,
 } from "@seguridad-social/nucleo";
 import { nuevaAppMcp } from "../src/app.js";
 import type { DeposMcp } from "../src/herramientas.js";
@@ -11,10 +11,8 @@ import type { DeposMcp } from "../src/herramientas.js";
 const TOKEN = "token-de-prueba";
 
 async function montar() {
-  const bd = await abrirBD({ url: ":memory:" });
-  const reg = registro();
-  await migrar(bd, reg);
-  const svc = new Servicio(bd, reg);
+  const n = await abrirNucleo({ url: ":memory:", migrar: true });
+  const { bd, svc } = n;
   await sembrar(svc, { adminUsuario: "admin", adminClave: "admin123" });
   const d: DeposMcp = {
     svc, bd, rolAgente: "AGENTE_IA", usuarioAgente: "agente-ia",

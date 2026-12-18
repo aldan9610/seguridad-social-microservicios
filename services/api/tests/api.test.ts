@@ -3,17 +3,15 @@
 
 import { describe, expect, test } from "bun:test";
 import {
-  abrirBD, GestorAuth, migrar, registro, sembrar, Servicio,
+  abrirNucleo, GestorAuth, sembrar,
 } from "@seguridad-social/nucleo";
 import { nuevaApp, type Depos } from "../src/app.js";
 
 const SECRETOS = { jwtSecret: "j".repeat(32), sessionSecret: "s".repeat(32) };
 
 async function montar() {
-  const bd = await abrirBD({ url: ":memory:" });
-  const reg = registro();
-  await migrar(bd, reg);
-  const svc = new Servicio(bd, reg);
+  const n = await abrirNucleo({ url: ":memory:", migrar: true });
+  const { bd, reg, svc } = n;
   await sembrar(svc, { adminUsuario: "admin", adminClave: "admin123" });
   const auth = new GestorAuth(svc, SECRETOS);
   const d: Depos = { svc, auth, bd, sistema: "test-api" };

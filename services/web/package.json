@@ -12,6 +12,7 @@
   },
   "dependencies": {
     "@libsql/client": "^0.15.0",
+    "@mikro-orm/libsql": "^7.2.15",
     "@seguridad-social/nucleo": "workspace:*",
     "bcryptjs": "^3.0.2",
     "jose": "^6.1.0",

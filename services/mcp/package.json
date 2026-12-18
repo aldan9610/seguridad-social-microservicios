@@ -9,10 +9,12 @@
     "test": "bun test"
   },
   "dependencies": {
+    "@mikro-orm/libsql": "^7.2.15",
     "@seguridad-social/nucleo": "workspace:*",
     "hono": "^4.10.0"
   },
   "devDependencies": {
+    "@libsql/linux-x64-gnu": "^0.5.29",
     "typescript": "^5.9.3"
   }
 }

@@ -10,6 +10,7 @@ import {
 } from "./tipos.js";
 import { clasificarSituacion, clasificarTipo, slugify } from "./campos.js";
 import { etiqueta, idDe, parseInput, Repo, type ListOpts } from "./repo.js";
+import type { EntityName, SqlEntityManager } from "@mikro-orm/libsql";
 
 // ── Tipos compartidos ───────────────────────────────────────────────────────
 
@@ -80,10 +81,15 @@ export class Servicio {
   private hooks = new Map<string, Hooks>();
 
   constructor(
-    private bd: BD,
+    private em: SqlEntityManager,
     private reg: { get(key: string): Model; all(): Model[]; menuModelsPublico(): Model[] },
+    /** resuelve clave de modelo → nombre de entidad MikroORM */
+    nombres?: (key: string) => EntityName<object>,
+    /** fachada BD para SQL puntual (auditoría, ping de salud) */
+    private bd?: BD,
   ) {
-    this.repo = new Repo(bd, reg as never);
+    const resolver = nombres ?? ((key: string) => key as unknown as EntityName<object>);
+    this.repo = new Repo(em, reg as never, resolver);
     this.instalarHooks();
   }
 
